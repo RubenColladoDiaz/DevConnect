@@ -59,6 +59,33 @@ DevConnect is a social network for developers where users can share content, ask
 
 ## Development server
 
+### SkillMap integration
+
+SkillMap is a separate application and editor; DevConnect stores its roadmaps in
+the `skillmaps` MongoDB collection. The profile shows all of your roadmaps and
+only published roadmaps on other profiles. Roadmaps are private when created;
+publish or make them private from SkillMap's dashboard.
+Links from another user's profile open an anonymous read-only view, regardless
+of the account signed in to SkillMap.
+
+Start the DevConnect API (`node src/server.js`) with its existing MySQL/MariaDB,
+MongoDB and JWT configuration, and run the Angular app on port 4200. On startup,
+the API adds `users.skillmap_uid` if necessary and assigns UUIDs to existing
+accounts; the SQL user needs permission to alter and update the table. Existing
+DevConnect sessions must sign in again to use SkillMap after this change.
+
+Run the separate SkillMap project on port 3001 (`pnpm dev -p 3001`).
+SkillMap uses the same DevConnect account but has its own browser session:
+sign in there as well. Public maps can be opened without signing in.
+Set `SKILLMAP_ORIGIN` on the API if SkillMap runs at another origin, and set
+`NEXT_PUBLIC_DEVCONNECT_API_URL` when building SkillMap if the API is not at
+`http://localhost:3000`. Update `appURL` and `nodeURL` in
+[`skillmaps-service.ts`](src/app/shared/services/skillmaps-service.ts) for other
+deployments. Use HTTPS for deployed applications and configure trusted origins.
+
+Run the API integration tests with `node --test src/skillmap.test.js`; these
+use in-memory database doubles and do not replace testing against real databases.
+
 Run `ng serve` for a dev server. Navigate to `http://localhost:4200/`. The app will reload automatically if you change any source files.
 
 ```bash

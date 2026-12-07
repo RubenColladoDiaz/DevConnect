@@ -5,10 +5,12 @@ const cors = require('cors');
 const bodyParser = require('body-parser');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
+const { randomUUID } = require('crypto');
 
 const mysql = require('mysql');
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 const { getFeedPosts } = require('./feed');
+const createSkillmapRouter = require('./skillmap');
 
 require('dotenv').config();
 
@@ -26,10 +28,12 @@ const dbConn = SQLConnection();
 let dbConnMongo;
 
 // --- MIDDLEWARES ---
-app.use(cors({ origin: 'http://localhost:4200' }));
+const skillmapOrigin = process.env.SKILLMAP_ORIGIN || 'http://localhost:3001';
+app.use(cors({ origin: ['http://localhost:4200', skillmapOrigin] }));
 // The limit is bigger than the default because the CV PDF is sent as base64
 app.use(bodyParser.json({ limit: '10mb' }));
 app.use(bodyParser.urlencoded({ extended: true }));
+app.use('/skillmaps', createSkillmapRouter({ db: dbConn, mongo: () => dbConnMongo, secret: JWT_SECRET }));
 
 // USERS SERVICE
 
@@ -50,7 +54,7 @@ app.post('/login', function (req, res) {
 
       if (!validPassword) return res.status(401).json({ message: 'Invalid credentials' });
 
-      const token = jwt.sign({ userId: user.userId, username: user.username }, JWT_SECRET, {
+      const token = jwt.sign({ userId: user.userId, username: user.username, skillmapUid: user.skillmap_uid }, JWT_SECRET, {
         expiresIn: '24h',
       });
 
@@ -149,6 +153,7 @@ app.post('/register', async function (req, res) {
     'INSERT INTO users SET ?',
     {
       username,
+      skillmap_uid: randomUUID(),
       email,
       password: hashedPassword,
       display_name,
@@ -179,6 +184,7 @@ app.post('/register', async function (req, res) {
             {
               userId: user.userId,
               username: user.username,
+              skillmapUid: user.skillmap_uid,
             },
             JWT_SECRET,
             {
@@ -1297,7 +1303,7 @@ app.post('/updateProfile', async function (req, res) {
           }
           return res.status(500).json({ message: 'Database error: ' + error });
         }
-        const token = jwt.sign({ userId: decoded.userId, username }, JWT_SECRET, {
+        const token = jwt.sign({ userId: decoded.userId, username, skillmapUid: decoded.skillmapUid }, JWT_SECRET, {
           expiresIn: '24h',
         });
         if (decoded.username !== username) {
@@ -2313,6 +2319,29 @@ function SQLConnection() {
 }
 
 async function startServer() {
+  const skillmapUidExists = await new Promise((resolve, reject) => {
+    dbConn.query("SHOW COLUMNS FROM users LIKE 'skillmap_uid'", (error, rows) => {
+      if (error) return reject(error);
+      resolve(rows.length > 0);
+    });
+  });
+  if (!skillmapUidExists) {
+    await new Promise((resolve, reject) => {
+      dbConn.query(
+        'ALTER TABLE users ADD COLUMN skillmap_uid CHAR(36) NULL UNIQUE',
+        (error) => {
+          if (error) return reject(error);
+          resolve();
+        },
+      );
+    });
+  }
+  await new Promise((resolve, reject) => {
+    dbConn.query('UPDATE users SET skillmap_uid = UUID() WHERE skillmap_uid IS NULL', (error) => {
+      if (error) return reject(error);
+      resolve();
+    });
+  });
   const coverColumnExists = await new Promise((resolve, reject) => {
     dbConn.query("SHOW COLUMNS FROM users LIKE 'cover_url'", (error, rows) => {
       if (error) return reject(error);

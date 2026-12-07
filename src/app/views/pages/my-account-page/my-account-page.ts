@@ -8,6 +8,7 @@ import { ActivatedRoute } from '@angular/router';
 import { Router } from '@angular/router';
 import { ProjectsService } from '../../../shared/services/projects-service';
 import { Project, ProjectStatus } from '../../../shared/types/Project';
+import { Skillmap, SkillmapsService } from '../../../shared/services/skillmaps-service';
 
 type UserListItem = Pick<User, 'userId' | 'username' | 'display_name' | 'avatar_url'>;
 
@@ -27,6 +28,10 @@ export class MyAccountPage implements OnInit {
   projects: WritableSignal<Project>[] = [];
   collaborations: WritableSignal<Project>[] = [];
   projectInvitations: Project[] = [];
+  skillmaps: Skillmap[] = [];
+  skillmapsError = '';
+  skillmapsLoading = false;
+  private skillmapsRequest = 0;
   likes: number = 0;
   comments: number = 0;
   followers: number = 0;
@@ -85,6 +90,7 @@ export class MyAccountPage implements OnInit {
   constructor(
     private postsService: PostsService,
     private projectsService: ProjectsService,
+    public skillmapsService: SkillmapsService,
     private usersService: UsersService,
     private authService: AuthService,
     private route: ActivatedRoute,
@@ -114,6 +120,7 @@ export class MyAccountPage implements OnInit {
       this.projects = [];
       this.collaborations = [];
       this.projectInvitations = [];
+      this.skillmaps = [];
       this.creatingProject = false;
       this.sharingProject = false;
       this.hasCv = false;
@@ -124,6 +131,7 @@ export class MyAccountPage implements OnInit {
         this.getLikedPosts();
         this.getProjectInvitations();
       }
+      this.getSkillmaps(this.isOwnProfile ? undefined : username ?? undefined);
 
       if (username) {
         if (this.isOwnProfile) {
@@ -483,6 +491,27 @@ export class MyAccountPage implements OnInit {
         this.cdr.detectChanges();
       },
       error: (err) => console.error('Error loading projects:', err),
+    });
+  }
+
+  getSkillmaps(username?: string): void {
+    const request = ++this.skillmapsRequest;
+    this.skillmapsLoading = true;
+    this.skillmapsError = '';
+    this.skillmapsService.getRoadmaps(username).subscribe({
+      next: (res) => {
+        if (request !== this.skillmapsRequest) return;
+        this.skillmaps = res.roadmaps;
+        this.skillmapsLoading = false;
+        this.cdr.detectChanges();
+      },
+      error: (error) => {
+        if (request !== this.skillmapsRequest) return;
+        console.error('Error loading SkillMaps:', error);
+        this.skillmapsError = error.error?.message || 'Failed to load SkillMaps';
+        this.skillmapsLoading = false;
+        this.cdr.detectChanges();
+      },
     });
   }
 

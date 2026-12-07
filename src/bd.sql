@@ -4,6 +4,7 @@ USE devconnectBD;
 
 CREATE TABLE users (
     userId INT AUTO_INCREMENT PRIMARY KEY,
+    skillmap_uid CHAR(36) UNIQUE,
     username VARCHAR(100) NOT NULL UNIQUE,
     email VARCHAR(150) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,

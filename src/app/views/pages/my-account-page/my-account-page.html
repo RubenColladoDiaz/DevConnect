@@ -547,6 +547,37 @@
     <section class="publications-section">
       <header class="section-heading">
         <div>
+          <span class="section-kicker">LEARNING</span>
+          <h2>SkillMaps</h2>
+          <p>Roadmaps created with SkillMap.</p>
+        </div>
+        @if (isOwnProfile) {
+          <a class="bio-button save-bio-button" [href]="skillmapsService.appURL" target="_blank" rel="noopener noreferrer">
+            Open SkillMap
+          </a>
+        }
+      </header>
+      @if (skillmapsLoading) {
+        <p class="projects-empty">Loading SkillMaps...</p>
+      } @else if (skillmapsError) {
+        <p role="alert">{{ skillmapsError }}</p>
+      } @else if (skillmaps.length === 0) {
+        <p class="projects-empty">No SkillMaps yet.</p>
+      } @else {
+        <div class="projects-list">
+          @for (map of skillmaps; track map.id) {
+            <article class="account-card">
+              <h3><a [href]="skillmapsService.roadmapUrl(map.id, !isOwnProfile)" target="_blank" rel="noopener noreferrer">{{ map.name }}</a></h3>
+              <p>{{ map.description }}</p>
+              <small>{{ map.nodeCount }} nodes @if (isOwnProfile) { · {{ map.published ? 'Public' : 'Private' }} }</small>
+            </article>
+          }
+        </div>
+      }
+    </section>
+    <section class="publications-section">
+      <header class="section-heading">
+        <div>
           <span class="section-kicker">PORTFOLIO</span>
           <h2>Projects</h2>
           <p>Personal projects built by this developer.</p>
