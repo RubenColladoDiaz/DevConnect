@@ -7,6 +7,16 @@ import { User } from '../types/User';
 export class AuthService {
   user = signal<User>(JSON.parse(localStorage.getItem('user') || '{}'));
 
+  constructor() {
+    window.addEventListener('storage', (event) => {
+      if (event.key === 'user' || event.key === 'token' || event.key === null) {
+        this.user.set(localStorage.getItem('token')
+          ? JSON.parse(localStorage.getItem('user') || '{}')
+          : {} as User);
+      }
+    });
+  }
+
   setUser(user: User): void {
     localStorage.setItem('user', JSON.stringify(user));
     this.user.set(user);

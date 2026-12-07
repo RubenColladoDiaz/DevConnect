@@ -21,6 +21,8 @@ const host = process.env.SQL_HOST;
 const user = process.env.SQL_USER;
 const password = process.env.SQL_PASSWORD;
 const database = process.env.SQL_DATABASE;
+const sqlPort = Number(process.env.SQL_PORT || 3306);
+const port = Number(process.env.PORT || 3000);
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
@@ -29,7 +31,8 @@ let dbConnMongo;
 
 // --- MIDDLEWARES ---
 const skillmapOrigin = process.env.SKILLMAP_ORIGIN || 'http://localhost:3001';
-app.use(cors({ origin: ['http://localhost:4200', skillmapOrigin] }));
+const devconnectOrigin = process.env.DEVCONNECT_ORIGIN || 'http://localhost:4200';
+app.use(cors({ origin: [devconnectOrigin, skillmapOrigin] }));
 // The limit is bigger than the default because the CV PDF is sent as base64
 app.use(bodyParser.json({ limit: '10mb' }));
 app.use(bodyParser.urlencoded({ extended: true }));
@@ -2301,7 +2304,7 @@ async function mongoConnection() {
   try {
     await client.connect();
     console.log('You successfully connected to MongoDB!');
-    return client.db('devconnect');
+    return client.db(process.env.MONGO_DATABASE || 'devconnect');
   } catch (error) {
     console.error('MongoDB connection error:', error);
   }
@@ -2313,6 +2316,8 @@ function SQLConnection() {
     user: user,
     password: password,
     database: database,
+    port: sqlPort,
+    ...(process.env.SQL_SSL === 'true' ? { ssl: process.env.SQL_SSL_CA ? { ca: process.env.SQL_SSL_CA } : {} } : {}),
   });
 
   return dbConn;
@@ -2458,6 +2463,6 @@ async function startServer() {
     console.error('Mongo no conectado. No arrancando server');
     return;
   }
-  app.listen(3000, () => console.log('Node app is running on port 3000'));
+  app.listen(port, () => console.log(`Node app is running on port ${port}`));
 }
 startServer();

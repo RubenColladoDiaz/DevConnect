@@ -75,18 +75,46 @@ accounts; the SQL user needs permission to alter and update the table. Existing
 DevConnect sessions must sign in again to use SkillMap after this change.
 
 Run the separate SkillMap project on port 3001 (`pnpm dev -p 3001`).
-SkillMap uses the same DevConnect account but has its own browser session:
-sign in there as well. Public maps can be opened without signing in.
-Set `SKILLMAP_ORIGIN` on the API if SkillMap runs at another origin, and set
-`NEXT_PUBLIC_DEVCONNECT_API_URL` when building SkillMap if the API is not at
-`http://localhost:3000`. Update `appURL` and `nodeURL` in
-[`skillmaps-service.ts`](src/app/shared/services/skillmaps-service.ts) for other
-deployments. Use HTTPS for deployed applications and configure trusted origins.
+Sign in to DevConnect; SkillMap reads the same session through
+`session-bridge.html` and does not keep a separate login. When the session
+changes in another tab, SkillMap blocks the current view until reloaded.
+Published maps can still be opened without signing in.
 
-Run the API integration tests with `node --test src/skillmap.test.js`; these
+### Production configuration
+
+- Set `apiUrl` and `skillmapUrl` in [`public/config.js`](public/config.js)
+  to the HTTPS origins of the API and SkillMap, without paths or trailing
+  slashes. This file is public and must never contain secrets. Publish it along
+  with `session-bridge.html` and configure the static host to serve these
+  files directly, not the Angular SPA fallback.
+- Set the API variables shown in [`.env.example`](.env.example). In
+  particular, `DEVCONNECT_ORIGIN` and `SKILLMAP_ORIGIN` are the exact allowed
+  browser origins; `PORT`, `SQL_PORT`, `SQL_SSL` and `MONGO_DATABASE` are
+  configurable. Use TLS and keep database credentials and `JWT_SECRET` in the
+  hosting provider's secret store.
+- At SkillMap **build time**, set `NEXT_PUBLIC_DEVCONNECT_URL` to the Angular
+  origin and `NEXT_PUBLIC_DEVCONNECT_API_URL` to the API origin. The
+  `skillmapUrl` in DevConnect must match SkillMap's origin exactly.
+- Use HTTPS subdomains of the same site, for example `dev.example.com`,
+  `skillmap.example.com` and `api.example.com`. Browser restrictions on
+  cross-site iframe storage can prevent the shared session from working on
+  unrelated hosting-provider domains. Allow the SkillMap origin to frame
+  `session-bridge.html` in any hosting CSP or frame restrictions.
+- Build Angular with `pnpm build` and serve `dist/DevConnect/browser`, with an
+  SPA fallback for application routes. Run the API with `node src/server.js`.
+  Build SkillMap with `pnpm build` and run it with `pnpm start` or deploy it
+  to a Next.js-compatible host. The Angular initial bundle budget is 950 kB
+  (currently about 836 kB); component-style warnings remain.
+
+Before deploying, test the exact domains, session changes, access controls,
+database connections, migrations and backup restoration in a staging environment.
+
+Run the API and session tests with
+`node --test src/skillmap.test.js src/session-bridge.test.js`; these
 use in-memory database doubles and do not replace testing against real databases.
 
 Run `ng serve` for a dev server. Navigate to `http://localhost:4200/`. The app will reload automatically if you change any source files.
 
 ```bash
 ng serve
+```

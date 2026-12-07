@@ -2,12 +2,13 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { PostCodeLanguage, PostContentBlock, PostType } from '../types/Post';
+import { apiUrl } from '../config';
 
 @Injectable({
   providedIn: 'root',
 })
 export class PostsService {
-  private nodeURL = 'http://localhost:3000';
+  private nodeURL = apiUrl;
 
   constructor(private http: HttpClient) {}
 

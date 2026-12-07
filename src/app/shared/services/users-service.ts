@@ -1,6 +1,7 @@
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
+import { apiUrl } from '../config';
 import {
   FollowingPresence,
   TopFollowerUser,
@@ -13,7 +14,7 @@ import {
   providedIn: 'root',
 })
 export class UsersService {
-  private nodeURL = 'http://localhost:3000';
+  private nodeURL = apiUrl;
 
   constructor(private http: HttpClient) {}
 

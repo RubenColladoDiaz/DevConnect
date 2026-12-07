@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>DevConnect session</title>
+    <script src="/config.js"></script>
+  </head>
+  <body>
+    <script>
+      (() => {
+        const origin = new URL(window.DEVCONNECT_CONFIG.skillmapUrl).origin;
+        if (window.parent === window) return;
+
+        function sendSession() {
+          try {
+            window.parent.postMessage({
+              type: 'devconnect-session',
+              token: localStorage.getItem('token'),
+            }, origin);
+          } catch {
+            window.parent.postMessage({ type: 'devconnect-session-error' }, origin);
+          }
+        }
+
+        window.addEventListener('message', (event) => {
+          if (event.origin === origin && event.source === window.parent &&
+              event.data?.type === 'skillmap-session-request') {
+            sendSession();
+          }
+        });
+        window.addEventListener('storage', (event) => {
+          if (event.key === 'token' || event.key === null) sendSession();
+        });
+      })();
+    </script>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
+import { apiUrl, skillmapUrl } from '../config';
 
 export type Skillmap = {
   id: string;
@@ -13,8 +14,8 @@ export type Skillmap = {
 
 @Injectable({ providedIn: 'root' })
 export class SkillmapsService {
-  private nodeURL = 'http://localhost:3000';
-  readonly appURL = 'http://localhost:3001';
+  private nodeURL = apiUrl;
+  readonly appURL = skillmapUrl;
 
   constructor(private http: HttpClient) {}
 
