@@ -53,6 +53,7 @@ export class Home implements OnInit, OnDestroy {
    * @default {''}
    */
   message: string = '';
+  loadingPosts = true;
 
   creating: WritableSignal<boolean> = signal(false);
   private rankingsRefreshInterval: ReturnType<typeof setInterval> | undefined;
@@ -101,6 +102,8 @@ export class Home implements OnInit, OnDestroy {
   }
 
   getAllPosts(): void {
+    this.loadingPosts = true;
+    this.message = '';
     this.postsService.getAllPosts().subscribe({
       next: (res: any) => {
         this.posts = res.posts.map((post: any) =>
@@ -109,9 +112,15 @@ export class Home implements OnInit, OnDestroy {
             createdAt: this.parseCreatedAt(post.createdAt),
           }),
         );
+        this.loadingPosts = false;
         this.cdr.detectChanges();
       },
-      error: (err) => console.error('Error:', err),
+      error: (err) => {
+        console.error('Error loading posts:', err);
+        this.message = 'Could not load posts. Please try again.';
+        this.loadingPosts = false;
+        this.cdr.detectChanges();
+      },
     });
   }
 

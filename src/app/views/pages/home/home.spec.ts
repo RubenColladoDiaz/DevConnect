@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NO_ERRORS_SCHEMA, signal } from '@angular/core';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthService } from '../../../shared/services/auth-service';
 import { PostsService } from '../../../shared/services/posts-service';
 import { UsersService } from '../../../shared/services/users-service';
@@ -44,6 +44,27 @@ describe('Home', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('shows an error instead of a placeholder when the feed fails to load', () => {
+    const postsService = TestBed.inject(PostsService);
+    postsService.getAllPosts = () => throwError(() => new Error('Database error'));
+
+    component.getAllPosts();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('[role="alert"]').textContent).toContain(
+      'Could not load posts',
+    );
+    expect(fixture.nativeElement.querySelector('app-offline-post')).toBeNull();
+  });
+
+  it('shows an empty state after loading an empty feed', () => {
+    component.getAllPosts();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('No posts yet.');
+    expect(fixture.nativeElement.querySelector('app-offline-post')).toBeNull();
   });
 
   it('refreshes trending languages from the latest server ranking', () => {

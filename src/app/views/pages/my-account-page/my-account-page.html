@@ -480,60 +480,66 @@
       </div>
     </section>
 
-    <section class="publications-section reposts-section">
-      <header class="section-heading">
-        <div>
-          <span class="section-kicker">ACTIVITY</span>
-          <h2>Reposts</h2>
-          <p>Shared content that has been reposted to the community.</p>
-        </div>
-      </header>
+    @if (reposts.length > 0) {
+      <section class="publications-section reposts-section">
+        <header class="section-heading">
+          <div>
+            <span class="section-kicker">ACTIVITY</span>
+            <h2>Reposts</h2>
+            <p>Shared content that has been reposted to the community.</p>
+          </div>
+        </header>
 
-      <div class="publication-list reposts-list">
-        @for (post of reposts; track post) {
-          <app-post-template class="repost-card" [(post)]="post" />
-        }
-      </div>
-    </section>
+        <div class="publication-list reposts-list">
+          @for (post of reposts; track post) {
+            <app-post-template class="repost-card" [(post)]="post" />
+          }
+        </div>
+      </section>
+    }
 
     @if (isOwnProfile) {
-      <section class="publications-section reposts-section">
-        <header class="section-heading">
-          <div>
-            <span class="section-kicker">PRIVATE</span>
-            <h2>Saved Posts</h2>
-            <p>Posts you have saved. Only you can see this section.</p>
+      @if (savedPosts.length > 0) {
+        <section class="publications-section reposts-section">
+          <header class="section-heading">
+            <div>
+              <span class="section-kicker">PRIVATE</span>
+              <h2>Saved Posts</h2>
+              <p>Posts you have saved. Only you can see this section.</p>
+            </div>
+            <span class="post-count"
+              ><i class="fa-regular fa-bookmark"></i> {{ savedPosts.length }} saved</span
+            >
+          </header>
+
+          <div class="publication-list reposts-list">
+            @for (post of savedPosts; track post) {
+              <app-post-template class="repost-card" [(post)]="post" />
+            }
           </div>
-          <span class="post-count"
-            ><i class="fa-regular fa-bookmark"></i> {{ savedPosts.length }} saved</span
-          >
-        </header>
+        </section>
+      }
 
-        <div class="publication-list reposts-list">
-          @for (post of savedPosts; track post) {
-            <app-post-template class="repost-card" [(post)]="post" />
-          }
-        </div>
-      </section>
+      @if (likedPosts.length > 0) {
+        <section class="publications-section reposts-section">
+          <header class="section-heading">
+            <div>
+              <span class="section-kicker">PRIVATE</span>
+              <h2>Liked Posts</h2>
+              <p>Posts you have liked. Only you can see this section.</p>
+            </div>
+            <span class="post-count"
+              ><i class="fa-regular fa-heart"></i> {{ likedPosts.length }} liked</span
+            >
+          </header>
 
-      <section class="publications-section reposts-section">
-        <header class="section-heading">
-          <div>
-            <span class="section-kicker">PRIVATE</span>
-            <h2>Liked Posts</h2>
-            <p>Posts you have liked. Only you can see this section.</p>
+          <div class="publication-list reposts-list">
+            @for (post of likedPosts; track post) {
+              <app-post-template class="repost-card" [(post)]="post" />
+            }
           </div>
-          <span class="post-count"
-            ><i class="fa-regular fa-heart"></i> {{ likedPosts.length }} liked</span
-          >
-        </header>
-
-        <div class="publication-list reposts-list">
-          @for (post of likedPosts; track post) {
-            <app-post-template class="repost-card" [(post)]="post" />
-          }
-        </div>
-      </section>
+        </section>
+      }
     }
   </div>
 

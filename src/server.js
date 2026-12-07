@@ -8,6 +8,7 @@ const bcrypt = require('bcrypt');
 
 const mysql = require('mysql');
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
+const { getFeedPosts } = require('./feed');
 
 require('dotenv').config();
 
@@ -231,25 +232,37 @@ app.get('/getAllPosts', async function (req, res) {
     const hasValidToken = token && token !== 'null' && token !== 'undefined';
 
     let userId = null;
+    let username = null;
+    let userCreatedAt = null;
 
     if (hasValidToken) {
       try {
         const decoded = jwt.verify(token, JWT_SECRET);
         userId = decoded.userId;
+        username = decoded.username;
       } catch (error) {
         userId = null;
       }
+      if (userId !== null) {
+        userCreatedAt = await getUserCreatedAt(userId);
+      }
     }
 
-    const maxPosts = 20;
-    const maxFollowedPosts = 10;
     let followedUsernames = [];
+
+    const users = await new Promise((resolve, reject) => {
+      dbConn.query('SELECT username FROM users', function (error, results) {
+        if (error) return reject(error);
+        resolve(results);
+      });
+    });
+    const registeredUsernames = users.map((user) => user.username);
 
     if (userId !== null) {
       const following = await new Promise((resolve, reject) => {
         dbConn.query(
-          'SELECT username FROM users WHERE JSON_CONTAINS(followers, CAST(? AS JSON))',
-          [userId],
+          'SELECT username FROM users WHERE JSON_CONTAINS(followers, ?)',
+          [JSON.stringify(userId)],
           function (error, results) {
             if (error) return reject(error);
             resolve(results);
@@ -259,51 +272,33 @@ app.get('/getAllPosts', async function (req, res) {
       followedUsernames = following.map((user) => user.username);
     }
 
-    let posts = [];
-    if (followedUsernames.length > 0) {
-      posts = await dbConnMongo
-        .collection('posts')
-        .aggregate([
-          { $match: { username: { $in: followedUsernames } } },
-          { $sort: { createdAt: -1 } },
-          { $limit: maxFollowedPosts },
-        ])
-        .toArray();
-    }
-
-    const remainingSlots = maxPosts - posts.length;
-    if (remainingSlots > 0) {
-      let randomPosts;
-      if (followedUsernames.length > 0) {
-        randomPosts = await dbConnMongo
-          .collection('posts')
-          .aggregate([
-            { $match: { username: { $nin: followedUsernames } } },
-            { $sample: { size: remainingSlots } },
-          ])
-          .toArray();
-      } else {
-        randomPosts = await dbConnMongo
-          .collection('posts')
-          .aggregate([{ $sample: { size: remainingSlots } }])
-          .toArray();
-      }
-      posts = posts.concat(randomPosts);
-    }
+    const posts = await getFeedPosts(
+      dbConnMongo.collection('posts'),
+      username,
+      registeredUsernames,
+      followedUsernames,
+    );
 
     await normalizePostComments(posts);
     await addAuthorInfo(posts);
 
     const postsWithLiked = posts.map((post) => ({
       ...post,
-      liked: (post.likedByUserIds || []).includes(userId),
-      reposted: (post.repostedByUserIds || []).includes(userId),
-      saved: (post.savedByUserIds || []).includes(userId),
+      liked: hasUserReference(post, 'likedByUserIds', 'likedByUsernames', userId, username, userCreatedAt),
+      reposted: hasUserReference(
+        post,
+        'repostedByUserIds',
+        'repostedByUsernames',
+        userId,
+        username,
+        userCreatedAt,
+      ),
+      saved: hasUserReference(post, 'savedByUserIds', 'savedByUsernames', userId, username, userCreatedAt),
     }));
 
     return res.send({ posts: postsWithLiked });
   } catch (error) {
-    return res.status(401).json({ message: error.message });
+    return res.status(500).json({ message: error.message });
   }
 });
 
@@ -434,9 +429,9 @@ app.get('/followingPresence', async function (req, res) {
         `SELECT userId, username, display_name, avatar_url,
                 (status = 'active' AND last_seen_at >= DATE_SUB(NOW(), INTERVAL 60 SECOND)) AS online
          FROM users
-         WHERE JSON_CONTAINS(followers, CAST(? AS JSON))
+         WHERE JSON_CONTAINS(followers, ?)
          ORDER BY online DESC, username ASC`,
-        [decoded.userId],
+        [JSON.stringify(decoded.userId)],
         function (error, results) {
           if (error) return reject(error);
           resolve(results);
@@ -516,11 +511,20 @@ app.get('/getAllInfoFromUser', async function (req, res) {
     const decoded = jwt.verify(token, JWT_SECRET);
     const username = decoded.username;
     const userId = decoded.userId;
+    const userCreatedAt = await getUserCreatedAt(userId);
 
     const posts = await dbConnMongo.collection('posts').find({ username: username }).toArray();
     const reposts = await dbConnMongo
       .collection('posts')
-      .find({ repostedByUserIds: userId })
+      .find(
+        userReferenceQuery(
+          'repostedByUserIds',
+          'repostedByUsernames',
+          userId,
+          username,
+          userCreatedAt,
+        ),
+      )
       .toArray();
     await normalizePostComments(posts);
     await normalizePostComments(reposts);
@@ -572,18 +576,34 @@ app.get('/getSavedPosts', async function (req, res) {
     const token = getDecodedToken(req);
     const decoded = jwt.verify(token, JWT_SECRET);
     const userId = decoded.userId;
+    const username = decoded.username;
+    const userCreatedAt = await getUserCreatedAt(userId);
 
     const savedPosts = await dbConnMongo
       .collection('posts')
-      .find({ savedByUserIds: userId })
+      .find(userReferenceQuery('savedByUserIds', 'savedByUsernames', userId, username, userCreatedAt))
       .toArray();
     await normalizePostComments(savedPosts);
     await addAuthorInfo(savedPosts);
 
     const savedPostsWithState = savedPosts.map((post) => ({
       ...post,
-      liked: (post.likedByUserIds || []).includes(userId),
-      reposted: (post.repostedByUserIds || []).includes(userId),
+      liked: hasUserReference(
+        post,
+        'likedByUserIds',
+        'likedByUsernames',
+        userId,
+        username,
+        userCreatedAt,
+      ),
+      reposted: hasUserReference(
+        post,
+        'repostedByUserIds',
+        'repostedByUsernames',
+        userId,
+        username,
+        userCreatedAt,
+      ),
       saved: true,
     }));
 
@@ -598,10 +618,12 @@ app.get('/getLikedPosts', async function (req, res) {
     const token = getDecodedToken(req);
     const decoded = jwt.verify(token, JWT_SECRET);
     const userId = decoded.userId;
+    const username = decoded.username;
+    const userCreatedAt = await getUserCreatedAt(userId);
 
     const likedPosts = await dbConnMongo
       .collection('posts')
-      .find({ likedByUserIds: userId })
+      .find(userReferenceQuery('likedByUserIds', 'likedByUsernames', userId, username, userCreatedAt))
       .toArray();
     await normalizePostComments(likedPosts);
     await addAuthorInfo(likedPosts);
@@ -609,8 +631,22 @@ app.get('/getLikedPosts', async function (req, res) {
     const likedPostsWithState = likedPosts.map((post) => ({
       ...post,
       liked: true,
-      reposted: (post.repostedByUserIds || []).includes(userId),
-      saved: (post.savedByUserIds || []).includes(userId),
+      reposted: hasUserReference(
+        post,
+        'repostedByUserIds',
+        'repostedByUsernames',
+        userId,
+        username,
+        userCreatedAt,
+      ),
+      saved: hasUserReference(
+        post,
+        'savedByUserIds',
+        'savedByUsernames',
+        userId,
+        username,
+        userCreatedAt,
+      ),
     }));
 
     return res.send({ posts: likedPostsWithState });
@@ -637,11 +673,14 @@ app.get('/getAllInfoFromUser/:username', async function (req, res) {
     }
 
     const account = users[0];
+    const accountCreatedAt = account.created_at ? new Date(account.created_at) : null;
     let followerIds = account.followers || [];
     if (typeof followerIds === 'string') {
       followerIds = JSON.parse(followerIds);
     }
     let viewerId = null;
+    let viewerUsername = null;
+    let viewerCreatedAt = null;
     const authHeader = req.headers.authorization;
     let token = null;
     if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -650,9 +689,14 @@ app.get('/getAllInfoFromUser/:username', async function (req, res) {
 
     if (token) {
       try {
-        viewerId = jwt.verify(token, JWT_SECRET).userId;
+        const viewer = jwt.verify(token, JWT_SECRET);
+        viewerId = viewer.userId;
+        viewerUsername = viewer.username;
       } catch (error) {
         viewerId = null;
+      }
+      if (viewerId !== null) {
+        viewerCreatedAt = await getUserCreatedAt(viewerId);
       }
     }
 
@@ -663,8 +707,8 @@ app.get('/getAllInfoFromUser/:username', async function (req, res) {
            SET profile_viewer_ids = JSON_ARRAY_APPEND(profile_viewer_ids, '$', ?),
                profile_views = profile_views + 1
            WHERE userId = ?
-             AND NOT JSON_CONTAINS(profile_viewer_ids, CAST(? AS JSON))`,
-          [viewerId, account.userId, viewerId],
+             AND NOT JSON_CONTAINS(profile_viewer_ids, ?)`,
+          [viewerId, account.userId, JSON.stringify(viewerId)],
           function (error) {
             if (error) return reject(error);
             resolve();
@@ -690,7 +734,15 @@ app.get('/getAllInfoFromUser/:username', async function (req, res) {
       .toArray();
     const reposts = await dbConnMongo
       .collection('posts')
-      .find({ repostedByUserIds: account.userId })
+      .find(
+        userReferenceQuery(
+          'repostedByUserIds',
+          'repostedByUsernames',
+          account.userId,
+          account.username,
+          accountCreatedAt,
+        ),
+      )
       .toArray();
     await normalizePostComments(posts);
     await normalizePostComments(reposts);
@@ -712,8 +764,41 @@ app.get('/getAllInfoFromUser/:username', async function (req, res) {
 
     const postsWithViewerState = posts.map((post) => ({
       ...post,
-      liked: (post.likedByUserIds || []).includes(viewerId),
-      reposted: (post.repostedByUserIds || []).includes(viewerId),
+      liked: hasUserReference(
+        post,
+        'likedByUserIds',
+        'likedByUsernames',
+        viewerId,
+        viewerUsername,
+        viewerCreatedAt,
+      ),
+      reposted: hasUserReference(
+        post,
+        'repostedByUserIds',
+        'repostedByUsernames',
+        viewerId,
+        viewerUsername,
+        viewerCreatedAt,
+      ),
+    }));
+    const repostsWithViewerState = reposts.map((post) => ({
+      ...post,
+      liked: hasUserReference(
+        post,
+        'likedByUserIds',
+        'likedByUsernames',
+        viewerId,
+        viewerUsername,
+        viewerCreatedAt,
+      ),
+      reposted: hasUserReference(
+        post,
+        'repostedByUserIds',
+        'repostedByUsernames',
+        viewerId,
+        viewerUsername,
+        viewerCreatedAt,
+      ),
     }));
 
     const cv = await dbConnMongo
@@ -732,7 +817,7 @@ app.get('/getAllInfoFromUser/:username', async function (req, res) {
       posts: postsWithViewerState,
       likes,
       comments,
-      reposts,
+      reposts: repostsWithViewerState,
       followers: account.followersCount,
       isFollowing:
         viewerId !== null && followerIds.some((followerId) => Number(followerId) === viewerId),
@@ -859,8 +944,8 @@ app.get('/getUserConnections/:userId', async function (req, res) {
 
     const following = await new Promise((resolve, reject) => {
       dbConn.query(
-        'SELECT userId, username, display_name, avatar_url FROM users WHERE JSON_CONTAINS(followers, CAST(? AS JSON))',
-        [userId],
+        'SELECT userId, username, display_name, avatar_url FROM users WHERE JSON_CONTAINS(followers, ?)',
+        [JSON.stringify(userId)],
         function (error, results) {
           if (error) return reject(error);
           resolve(results);
@@ -881,31 +966,62 @@ app.post('/updateLikes', async function (req, res) {
     const token = getDecodedToken(req);
     const decoded = jwt.verify(token, JWT_SECRET);
     const userId = decoded.userId;
+    const username = decoded.username;
+    const userCreatedAt = await getUserCreatedAt(userId);
     let post = await dbConnMongo.collection('posts').findOne({ _id: postId });
 
-    let liked = false;
+    if (!post) {
+      return res.status(404).json({ message: 'Post not found' });
+    }
 
-    const result = await dbConnMongo
-      .collection('posts')
-      .updateOne(
-        { _id: postId, likedByUserIds: { $ne: userId } },
-        { $addToSet: { likedByUserIds: userId }, $inc: { likes: 1 } },
-      );
-
-    if (result.modifiedCount === 1) {
-      liked = true;
+    const alreadyLiked = hasUserReference(
+      post,
+      'likedByUserIds',
+      'likedByUsernames',
+      userId,
+      username,
+      userCreatedAt,
+    );
+    if (alreadyLiked) {
+      const filter = {
+        _id: postId,
+        $or: [
+          { likedByUsernames: username },
+          ...(userCreatedAt
+            ? [
+                {
+                  likedByUsernames: { $exists: false },
+                  likedByUserIds: userId,
+                  createdAt: { $gte: userCreatedAt },
+                },
+              ]
+            : []),
+        ],
+      };
+      await dbConnMongo.collection('posts').updateOne(filter, {
+        $pull: { likedByUserIds: userId, likedByUsernames: username },
+        $inc: { likes: -1 },
+      });
     } else {
-      await dbConnMongo
-        .collection('posts')
-        .updateOne(
-          { _id: postId, likedByUserIds: userId },
-          { $pull: { likedByUserIds: userId }, $inc: { likes: -1 } },
-        );
-      liked = false;
+      await dbConnMongo.collection('posts').updateOne(
+        { _id: postId, likedByUsernames: { $ne: username } },
+        {
+          $addToSet: { likedByUserIds: userId, likedByUsernames: username },
+          $inc: { likes: 1 },
+        },
+      );
     }
     // Vuelvo a buscar el post para no devolver la cantidad de likes desactualizada
     post = await dbConnMongo.collection('posts').findOne({ _id: postId });
 
+    const liked = hasUserReference(
+      post,
+      'likedByUserIds',
+      'likedByUsernames',
+      userId,
+      username,
+      userCreatedAt,
+    );
     return res.send({ likes: post.likes, liked: liked });
   } catch (error) {
     return res.status(401).json({ message: error.message });
@@ -977,29 +1093,60 @@ app.post('/updateReposts', async function (req, res) {
     const token = getDecodedToken(req);
     const decoded = jwt.verify(token, JWT_SECRET);
     const userId = decoded.userId;
+    const username = decoded.username;
+    const userCreatedAt = await getUserCreatedAt(userId);
+    const existingPost = await dbConnMongo.collection('posts').findOne({ _id: postId });
+    if (!existingPost) {
+      return res.status(404).json({ message: 'Post not found' });
+    }
 
-    let reposted = false;
-
-    const result = await dbConnMongo
-      .collection('posts')
-      .updateOne(
-        { _id: postId, repostedByUserIds: { $ne: userId } },
-        { $addToSet: { repostedByUserIds: userId }, $inc: { reposts: 1 } },
-      );
-
-    if (result.modifiedCount === 1) {
-      reposted = true;
+    const alreadyReposted = hasUserReference(
+      existingPost,
+      'repostedByUserIds',
+      'repostedByUsernames',
+      userId,
+      username,
+      userCreatedAt,
+    );
+    if (alreadyReposted) {
+      const filter = {
+        _id: postId,
+        $or: [
+          { repostedByUsernames: username },
+          ...(userCreatedAt
+            ? [
+                {
+                  repostedByUsernames: { $exists: false },
+                  repostedByUserIds: userId,
+                  createdAt: { $gte: userCreatedAt },
+                },
+              ]
+            : []),
+        ],
+      };
+      await dbConnMongo.collection('posts').updateOne(filter, {
+        $pull: { repostedByUserIds: userId, repostedByUsernames: username },
+        $inc: { reposts: -1 },
+      });
     } else {
-      await dbConnMongo
-        .collection('posts')
-        .updateOne(
-          { _id: postId, repostedByUserIds: userId },
-          { $pull: { repostedByUserIds: userId }, $inc: { reposts: -1 } },
-        );
-      reposted = false;
+      await dbConnMongo.collection('posts').updateOne(
+        { _id: postId, repostedByUsernames: { $ne: username } },
+        {
+          $addToSet: { repostedByUserIds: userId, repostedByUsernames: username },
+          $inc: { reposts: 1 },
+        },
+      );
     }
 
     const post = await dbConnMongo.collection('posts').findOne({ _id: postId });
+    const reposted = hasUserReference(
+      post,
+      'repostedByUserIds',
+      'repostedByUsernames',
+      userId,
+      username,
+      userCreatedAt,
+    );
 
     return res.send({ post: post, reposted: reposted });
   } catch (error) {
@@ -1014,28 +1161,56 @@ app.post('/updateSaved', async function (req, res) {
     const token = getDecodedToken(req);
     const decoded = jwt.verify(token, JWT_SECRET);
     const userId = decoded.userId;
-
-    let saved = false;
-
-    const result = await dbConnMongo
-      .collection('posts')
-      .updateOne(
-        { _id: postId, savedByUserIds: { $ne: userId } },
-        { $addToSet: { savedByUserIds: userId } },
-      );
-
-    if (result.modifiedCount === 1) {
-      saved = true;
-    } else {
-      await dbConnMongo
-        .collection('posts')
-        .updateOne(
-          { _id: postId, savedByUserIds: userId },
-          { $pull: { savedByUserIds: userId } },
-        );
-      saved = false;
+    const username = decoded.username;
+    const userCreatedAt = await getUserCreatedAt(userId);
+    const post = await dbConnMongo.collection('posts').findOne({ _id: postId });
+    if (!post) {
+      return res.status(404).json({ message: 'Post not found' });
     }
 
+    const alreadySaved = hasUserReference(
+      post,
+      'savedByUserIds',
+      'savedByUsernames',
+      userId,
+      username,
+      userCreatedAt,
+    );
+    if (alreadySaved) {
+      const filter = {
+        _id: postId,
+        $or: [
+          { savedByUsernames: username },
+          ...(userCreatedAt
+            ? [
+                {
+                  savedByUsernames: { $exists: false },
+                  savedByUserIds: userId,
+                  createdAt: { $gte: userCreatedAt },
+                },
+              ]
+            : []),
+        ],
+      };
+      await dbConnMongo.collection('posts').updateOne(filter, {
+        $pull: { savedByUserIds: userId, savedByUsernames: username },
+      });
+    } else {
+      await dbConnMongo.collection('posts').updateOne(
+        { _id: postId, savedByUsernames: { $ne: username } },
+        { $addToSet: { savedByUserIds: userId, savedByUsernames: username } },
+      );
+    }
+
+    const updatedPost = await dbConnMongo.collection('posts').findOne({ _id: postId });
+    const saved = hasUserReference(
+      updatedPost,
+      'savedByUserIds',
+      'savedByUsernames',
+      userId,
+      username,
+      userCreatedAt,
+    );
     return res.send({ saved: saved });
   } catch (error) {
     return res.status(401).json({ message: error.message });
@@ -1337,8 +1512,12 @@ app.post('/createPost', async function (req, res) {
       likes,
       comments,
       likedByUserIds: [],
+      likedByUsernames: [],
+      repostedByUserIds: [],
+      repostedByUsernames: [],
       viewedByUserIds: [],
       savedByUserIds: [],
+      savedByUsernames: [],
     });
 
     return res.send({
@@ -1477,15 +1656,38 @@ app.get('/getProjects/:userId', async function (req, res) {
     if (!Number.isInteger(userId) || userId <= 0) {
       return res.status(400).json({ message: 'Invalid user ID' });
     }
+    const user = await getUserById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    const userCreatedAt = new Date(user.created_at);
 
     const projects = await dbConnMongo
       .collection('projects')
-      .find({ ownerId: userId })
+      .find({
+        $or: [
+          { ownerUsername: user.username },
+          {
+            ownerId: userId,
+            ownerUsername: { $exists: false },
+            createdAt: { $gte: userCreatedAt },
+          },
+        ],
+      })
       .sort({ createdAt: -1 })
       .toArray();
     const collaborations = await dbConnMongo
       .collection('projects')
-      .find({ collaboratorIds: userId })
+      .find({
+        $or: [
+          { collaboratorUsernames: user.username },
+          {
+            collaboratorIds: userId,
+            collaboratorUsernames: { $exists: false },
+            createdAt: { $gte: userCreatedAt },
+          },
+        ],
+      })
       .sort({ createdAt: -1 })
       .toArray();
     await addProjectUsers(projects);
@@ -1501,10 +1703,23 @@ app.get('/getProjectInvitations', async function (req, res) {
   try {
     const token = getDecodedToken(req);
     const decoded = jwt.verify(token, JWT_SECRET);
+    const userCreatedAt = await getUserCreatedAt(decoded.userId);
+    if (!userCreatedAt) {
+      return res.status(404).json({ message: 'User not found' });
+    }
 
     const invitations = await dbConnMongo
       .collection('projects')
-      .find({ invitedUserIds: decoded.userId })
+      .find({
+        $or: [
+          { invitedUsernames: decoded.username },
+          {
+            invitedUserIds: decoded.userId,
+            invitedUsernames: { $exists: false },
+            createdAt: { $gte: userCreatedAt },
+          },
+        ],
+      })
       .sort({ createdAt: -1 })
       .toArray();
     await addProjectUsers(invitations);
@@ -1538,6 +1753,7 @@ app.post('/createProject', async function (req, res) {
     }
 
     const invitedUserIds = [];
+    const invitedUsernames = [];
     if (collaborators.length > 0) {
       const users = await new Promise((resolve, reject) => {
         dbConn.query(
@@ -1559,12 +1775,14 @@ app.post('/createProject', async function (req, res) {
         }
         if (user.userId !== decoded.userId && !invitedUserIds.includes(user.userId)) {
           invitedUserIds.push(user.userId);
+          invitedUsernames.push(user.username);
         }
       }
     }
 
     const project = {
       ownerId: decoded.userId,
+      ownerUsername: decoded.username,
       name,
       description,
       image_url,
@@ -1573,7 +1791,9 @@ app.post('/createProject', async function (req, res) {
       start_date,
       end_date,
       collaboratorIds: [],
+      collaboratorUsernames: [],
       invitedUserIds,
+      invitedUsernames,
       createdAt: new Date(),
     };
     await dbConnMongo.collection('projects').insertOne(project);
@@ -1601,13 +1821,13 @@ app.post('/inviteCollaborator', async function (req, res) {
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
     }
-    if (project.ownerId !== decoded.userId) {
+    if (!isProjectOwner(project, decoded, await getUserCreatedAt(decoded.userId))) {
       return res.status(403).json({ message: 'Only the project owner can invite collaborators' });
     }
 
     const users = await new Promise((resolve, reject) => {
       dbConn.query(
-        'SELECT userId FROM users WHERE username = ?',
+        'SELECT userId, username FROM users WHERE username = ?',
         [username],
         function (error, results) {
           if (error) return reject(error);
@@ -1624,13 +1844,24 @@ app.post('/inviteCollaborator', async function (req, res) {
     if (invitedId === decoded.userId) {
       return res.status(400).json({ message: 'You cannot invite yourself' });
     }
-    if ((project.collaboratorIds || []).includes(invitedId)) {
+    if (
+      (project.collaboratorUsernames || []).includes(users[0].username) ||
+      (!project.collaboratorUsernames && (project.collaboratorIds || []).includes(invitedId))
+    ) {
       return res.status(400).json({ message: 'That user is already a collaborator' });
     }
 
     await dbConnMongo
       .collection('projects')
-      .updateOne({ _id: projectObjectId }, { $addToSet: { invitedUserIds: invitedId } });
+      .updateOne(
+        { _id: projectObjectId },
+        {
+          $addToSet: {
+            invitedUserIds: invitedId,
+            invitedUsernames: users[0].username,
+          },
+        },
+      );
 
     const updatedProject = await dbConnMongo
       .collection('projects')
@@ -1649,15 +1880,29 @@ app.post('/respondProjectInvitation', async function (req, res) {
     const decoded = jwt.verify(token, JWT_SECRET);
     const projectId = req.body.projectId;
     const accepted = req.body.accepted;
+    const userCreatedAt = await getUserCreatedAt(decoded.userId);
 
     if (!ObjectId.isValid(projectId) || typeof accepted !== 'boolean') {
       return res.status(400).json({ message: 'Invalid invitation answer' });
     }
 
     const projectObjectId = new ObjectId(projectId);
-    const project = await dbConnMongo
-      .collection('projects')
-      .findOne({ _id: projectObjectId, invitedUserIds: decoded.userId });
+    const invitationQuery = {
+      _id: projectObjectId,
+      $or: [
+        { invitedUsernames: decoded.username },
+        ...(userCreatedAt
+          ? [
+              {
+                invitedUserIds: decoded.userId,
+                invitedUsernames: { $exists: false },
+                createdAt: { $gte: userCreatedAt },
+              },
+            ]
+          : []),
+      ],
+    };
+    const project = await dbConnMongo.collection('projects').findOne(invitationQuery);
     if (!project) {
       return res.status(404).json({ message: 'Invitation not found' });
     }
@@ -1665,11 +1910,14 @@ app.post('/respondProjectInvitation', async function (req, res) {
     let update;
     if (accepted) {
       update = {
-        $pull: { invitedUserIds: decoded.userId },
-        $addToSet: { collaboratorIds: decoded.userId },
+        $pull: { invitedUserIds: decoded.userId, invitedUsernames: decoded.username },
+        $addToSet: {
+          collaboratorIds: decoded.userId,
+          collaboratorUsernames: decoded.username,
+        },
       };
     } else {
-      update = { $pull: { invitedUserIds: decoded.userId } };
+      update = { $pull: { invitedUserIds: decoded.userId, invitedUsernames: decoded.username } };
     }
     await dbConnMongo.collection('projects').updateOne({ _id: projectObjectId }, update);
 
@@ -1707,7 +1955,7 @@ app.post('/updateProject', async function (req, res) {
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
     }
-    if (project.ownerId !== decoded.userId) {
+    if (!isProjectOwner(project, decoded, await getUserCreatedAt(decoded.userId))) {
       return res.status(403).json({ message: 'Only the project owner can edit it' });
     }
 
@@ -1742,7 +1990,7 @@ app.post('/deleteProject', async function (req, res) {
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
     }
-    if (project.ownerId !== decoded.userId) {
+    if (!isProjectOwner(project, decoded, await getUserCreatedAt(decoded.userId))) {
       return res.status(403).json({ message: 'Only the project owner can delete it' });
     }
 
@@ -1770,15 +2018,27 @@ app.post('/removeCollaborator', async function (req, res) {
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
     }
-    if (project.ownerId !== decoded.userId) {
+    if (!isProjectOwner(project, decoded, await getUserCreatedAt(decoded.userId))) {
       return res.status(403).json({ message: 'Only the project owner can remove collaborators' });
+    }
+
+    const collaborator = await getUserById(userId);
+    if (!collaborator) {
+      return res.status(404).json({ message: 'Collaborator not found' });
     }
 
     await dbConnMongo
       .collection('projects')
       .updateOne(
         { _id: projectObjectId },
-        { $pull: { collaboratorIds: userId, invitedUserIds: userId } },
+        {
+          $pull: {
+            collaboratorIds: userId,
+            collaboratorUsernames: collaborator.username,
+            invitedUserIds: userId,
+            invitedUsernames: collaborator.username,
+          },
+        },
       );
 
     const updatedProject = await dbConnMongo
@@ -1797,22 +2057,43 @@ app.post('/leaveProject', async function (req, res) {
     const token = getDecodedToken(req);
     const decoded = jwt.verify(token, JWT_SECRET);
     const projectId = req.body.projectId;
+    const userCreatedAt = await getUserCreatedAt(decoded.userId);
 
     if (!ObjectId.isValid(projectId)) {
       return res.status(400).json({ message: 'Invalid project ID' });
     }
 
     const projectObjectId = new ObjectId(projectId);
-    const project = await dbConnMongo
-      .collection('projects')
-      .findOne({ _id: projectObjectId, collaboratorIds: decoded.userId });
+    const project = await dbConnMongo.collection('projects').findOne({
+      _id: projectObjectId,
+      $or: [
+        { collaboratorUsernames: decoded.username },
+        ...(userCreatedAt
+          ? [
+              {
+                collaboratorIds: decoded.userId,
+                collaboratorUsernames: { $exists: false },
+                createdAt: { $gte: userCreatedAt },
+              },
+            ]
+          : []),
+      ],
+    });
     if (!project) {
       return res.status(404).json({ message: 'You are not a collaborator of this project' });
     }
 
     await dbConnMongo
       .collection('projects')
-      .updateOne({ _id: projectObjectId }, { $pull: { collaboratorIds: decoded.userId } });
+      .updateOne(
+        { _id: projectObjectId },
+        {
+          $pull: {
+            collaboratorIds: decoded.userId,
+            collaboratorUsernames: decoded.username,
+          },
+        },
+      );
 
     return res.send({ message: 'You left the project' });
   } catch (error) {
@@ -1824,6 +2105,57 @@ function getDecodedToken(req) {
   const token = req.headers.authorization?.split(' ')[1];
   if (!token) throw new Error('No token provided');
   return token;
+}
+
+function getUserCreatedAt(userId) {
+  return getUserById(userId).then((user) => (user ? new Date(user.created_at) : null));
+}
+
+function getUserById(userId) {
+  return new Promise((resolve, reject) => {
+    dbConn.query(
+      'SELECT username, created_at FROM users WHERE userId = ?',
+      [userId],
+      function (error, results) {
+        if (error) return reject(error);
+        resolve(results[0] || null);
+      },
+    );
+  });
+}
+
+function userReferenceQuery(idField, usernameField, userId, username, userCreatedAt) {
+  const filters = [{ [usernameField]: username }];
+  if (userCreatedAt) {
+    filters.push({
+      [idField]: userId,
+      [usernameField]: { $exists: false },
+      createdAt: { $gte: userCreatedAt },
+    });
+  }
+  return { $or: filters };
+}
+
+function hasUserReference(post, idField, usernameField, userId, username, userCreatedAt) {
+  if (Array.isArray(post[usernameField])) {
+    return post[usernameField].includes(username);
+  }
+  return Boolean(
+    userCreatedAt &&
+      new Date(post.createdAt) >= userCreatedAt &&
+      (post[idField] || []).includes(userId),
+  );
+}
+
+function isProjectOwner(project, user, userCreatedAt) {
+  if (typeof project.ownerUsername === 'string') {
+    return project.ownerUsername === user.username;
+  }
+  return Boolean(
+    userCreatedAt &&
+      new Date(project.createdAt) >= userCreatedAt &&
+      project.ownerId === user.userId,
+  );
 }
 
 async function addAuthorInfo(posts) {
