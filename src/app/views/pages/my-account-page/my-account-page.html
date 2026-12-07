@@ -643,7 +643,11 @@
   </section>
 
   @if (isOwnProfile && creatingProject) {
-    <div class="avatar-popup">
+    <div
+      class="avatar-popup"
+      (click)="$event.target === $event.currentTarget && cancelProject()"
+      (document:keydown.escape)="cancelProject()"
+    >
       <div class="avatar-modal project-form" role="dialog" aria-modal="true">
         @if (editingProjectId) {
           <h3>Edit project</h3>

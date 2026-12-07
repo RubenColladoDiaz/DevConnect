@@ -6,6 +6,7 @@ import { BehaviorSubject, of } from 'rxjs';
 import { signal, WritableSignal } from '@angular/core';
 import { AuthService } from '../../../shared/services/auth-service';
 import { PostsService } from '../../../shared/services/posts-service';
+import { ProjectsService } from '../../../shared/services/projects-service';
 import { UsersService } from '../../../shared/services/users-service';
 import { ComponentsModule } from '../../../shared/modules/components/components-module';
 import { User } from '../../../shared/types/User';
@@ -52,6 +53,8 @@ describe('MyAccountPage', () => {
         {
           provide: PostsService,
           useValue: {
+            getSavedPosts: () => of({ posts: [] }),
+            getLikedPosts: () => of({ posts: [] }),
             getAllInfoFromUser: (username: string) =>
               of({
                 user: { ...ownUser(), username, userId: 2, display_name: 'Other account' },
@@ -62,6 +65,13 @@ describe('MyAccountPage', () => {
                 reposts: [],
                 views: 7,
               }),
+          },
+        },
+        {
+          provide: ProjectsService,
+          useValue: {
+            getProjects: () => of({ projects: [], collaborations: [] }),
+            getProjectInvitations: () => of([]),
           },
         },
         {
@@ -113,5 +123,35 @@ describe('MyAccountPage', () => {
     component.editCover();
 
     expect(component.editedCover).toBe('https://example.com/cover.jpg');
+  });
+
+  it('closes the project form on Escape', () => {
+    component.newProject();
+    component.projectError = 'An error';
+    fixture.changeDetectorRef.markForCheck();
+    fixture.detectChanges();
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+
+    expect(component.creatingProject).toBe(false);
+    expect(component.projectError).toBe('');
+    expect(fixture.nativeElement.querySelector('.project-form')).toBeNull();
+  });
+
+  it('closes the project form only when clicking the backdrop', () => {
+    component.newProject();
+    fixture.changeDetectorRef.markForCheck();
+    fixture.detectChanges();
+    const backdrop: HTMLElement = fixture.nativeElement.querySelector('.avatar-popup');
+    const input = backdrop.querySelector('input')!;
+
+    input.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(component.creatingProject).toBe(true);
+
+    backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    fixture.detectChanges();
+    expect(component.creatingProject).toBe(false);
+    expect(fixture.nativeElement.querySelector('.project-form')).toBeNull();
   });
 });
